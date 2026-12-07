@@ -31,7 +31,10 @@ export default function VehicleGallery({ imageUrls, altBase, videoUrls = [] }) {
             className="object-cover"
             sizes="(max-width: 768px) 100vw, 896px"
             priority
-            unoptimized={current.startsWith('/uploads/')}
+            unoptimized={
+              current.startsWith('/uploads/') ||
+              current.includes('blob.vercel-storage.com')
+            }
             onError={() => setBroken((b) => ({ ...b, [index]: true }))}
           />
         ) : (
@@ -82,7 +85,10 @@ export default function VehicleGallery({ imageUrls, altBase, videoUrls = [] }) {
                   className="object-cover"
                   sizes="80px"
                   onError={() => setThumbBroken((b) => ({ ...b, [i]: true }))}
-                  unoptimized={url.startsWith('/uploads/')}
+                  unoptimized={
+                    url.startsWith('/uploads/') ||
+                    url.includes('blob.vercel-storage.com')
+                  }
                 />
               ) : (
                 <div className="absolute inset-0 bg-zinc-800" />

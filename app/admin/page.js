@@ -15,6 +15,7 @@ function ManageVehicules() {
   const [successMessage, setSuccessMessage] = useState('');
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [zoomedImage, setZoomedImage] = useState(null);
+  const [migratingImages, setMigratingImages] = useState(false);
   
   const [formData, setFormData] = useState({
     marque: '',
@@ -50,6 +51,46 @@ function ManageVehicules() {
       console.error('Erreur:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const blobImageCount = vehicules.reduce((count, vehicle) => {
+    const media = [...(vehicle.images || []), ...(vehicle.videos || [])];
+    return count + media.filter((url) => typeof url === 'string' && url.includes('blob.vercel-storage.com')).length;
+  }, 0);
+
+  const handleMigrateBlobImages = async () => {
+    setMigratingImages(true);
+    setErrorMessage('');
+    setSuccessMessage('');
+    try {
+      const res = await fetch('/api/migrate-blob-images', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || data.details || 'Migration impossible');
+      }
+      if (data.storeBlocked) {
+        setErrorMessage(
+          data.message ||
+            'Le store Vercel Blob est bloqué. Débloquez-le dans Vercel Storage puis relancez la migration.'
+        );
+      } else if (data.urlsMigrated > 0) {
+        setSuccessMessage(
+          `${data.urlsMigrated} média(s) migrés vers Supabase (${data.vehiclesUpdated} véhicule(s) mis à jour).`
+        );
+      } else {
+        setSuccessMessage(data.message || 'Aucune image Blob à migrer.');
+      }
+      await fetchVehicules();
+    } catch (error) {
+      console.error('Erreur migration:', error);
+      setErrorMessage(error.message || 'Erreur lors de la migration des images');
+    } finally {
+      setMigratingImages(false);
+      setTimeout(() => {
+        setErrorMessage('');
+        setSuccessMessage('');
+      }, 12000);
     }
   };
 
@@ -393,39 +434,72 @@ function ManageVehicules() {
   return (
     <div className="space-y-6">
       
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center">
         <h2 className="text-2xl text-white font-semibold">{vehicules.length} véhicule(s)</h2>
-        <button
-          onClick={() => {
-            if (showForm) {
-              // Si le formulaire est ouvert, on le ferme et on reset
-              resetForm();
-            } else {
-              // Si le formulaire est fermé, on l'ouvre et on reset
-              setErrorMessage('');
-              setSuccessMessage('');
-              setFormData({
-                marque: '',
-                modele: '',
-                annee: new Date().getFullYear(),
-                prix: '',
-                kilometrage: '',
-                carburant: 'Essence',
-                transmission: 'Manuelle',
-                couleur: '',
-                description: '',
-                images: [],
-                statut: 'disponible'
-              });
-              setEditingVehicle(null);
-              setShowForm(true);
-            }
-          }}
-          className="px-5 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
-        >
-          {showForm ? 'Annuler' : '+ Ajouter'}
-        </button>
+        <div className="flex flex-wrap gap-3">
+          {blobImageCount > 0 && (
+            <button
+              type="button"
+              onClick={handleMigrateBlobImages}
+              disabled={migratingImages}
+              className="px-5 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 disabled:opacity-60"
+            >
+              {migratingImages
+                ? 'Migration...'
+                : `Migrer ${blobImageCount} image(s) Blob → Supabase`}
+            </button>
+          )}
+          <button
+            onClick={() => {
+              if (showForm) {
+                // Si le formulaire est ouvert, on le ferme et on reset
+                resetForm();
+              } else {
+                // Si le formulaire est fermé, on l'ouvre et on reset
+                setErrorMessage('');
+                setSuccessMessage('');
+                setFormData({
+                  marque: '',
+                  modele: '',
+                  annee: new Date().getFullYear(),
+                  prix: '',
+                  kilometrage: '',
+                  carburant: 'Essence',
+                  transmission: 'Manuelle',
+                  couleur: '',
+                  description: '',
+                  images: [],
+                  statut: 'disponible'
+                });
+                setEditingVehicle(null);
+                setShowForm(true);
+              }
+            }}
+            className="px-5 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
+          >
+            {showForm ? 'Annuler' : '+ Ajouter'}
+          </button>
+        </div>
       </div>
+
+      {blobImageCount > 0 && (
+        <div className="p-4 rounded border border-amber-500/60 bg-amber-950/40 text-amber-100 text-sm leading-relaxed">
+          {blobImageCount} média(s) pointent encore vers Vercel Blob, actuellement inaccessible (store bloqué).
+          Les nouveaux uploads partent vers Supabase. Après déblocage du store dans le dashboard Vercel,
+          utilisez le bouton de migration, ou réuploadez les photos véhicule par véhicule.
+        </div>
+      )}
+
+      {!showForm && errorMessage && (
+        <div className="p-3 bg-red-900/50 border border-red-500 rounded text-red-200 text-sm">
+          ⚠️ {errorMessage}
+        </div>
+      )}
+      {!showForm && successMessage && (
+        <div className="p-3 bg-emerald-900/50 border border-emerald-500 rounded text-emerald-200 text-sm">
+          {successMessage}
+        </div>
+      )}
 
       {showForm && (
         <div className="bg-gray-800 rounded-lg p-6">
