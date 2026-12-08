@@ -65,17 +65,11 @@ async function rehostBlobUrl(supabase, url) {
   return getPublicVehicleImageUrl(filename)
 }
 
-const BOOTSTRAP_RESTORE_TOKEN = 'RlvdDJhQyTjNgEKK1Rti2WqwLf-krSABmXH722vO9pI'
-
 export async function POST(request) {
   try {
     const cookieStore = await cookies()
     const sessionToken = cookieStore.get('admin_session')?.value
-    const headerToken =
-      request.headers.get('x-restore-token') ||
-      request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
-    const bootstrapOk = headerToken && headerToken === BOOTSTRAP_RESTORE_TOKEN
-    if (!sessionToken && !bootstrapOk) {
+    if (!sessionToken) {
       return NextResponse.json({ error: 'Non authentifié' }, { status: 401 })
     }
 
