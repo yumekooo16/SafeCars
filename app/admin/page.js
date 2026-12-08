@@ -16,6 +16,8 @@ function ManageVehicules() {
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [zoomedImage, setZoomedImage] = useState(null);
   const [migratingImages, setMigratingImages] = useState(false);
+  const [restoringCatalog, setRestoringCatalog] = useState(false);
+  const [missingBackupCount, setMissingBackupCount] = useState(null);
   
   const [formData, setFormData] = useState({
     marque: '',
@@ -34,6 +36,7 @@ function ManageVehicules() {
 
   useEffect(() => {
     fetchVehicules();
+    fetchRestorePreview();
   }, []);
 
   const fetchVehicules = async () => {
@@ -54,6 +57,17 @@ function ManageVehicules() {
     }
   };
 
+  const fetchRestorePreview = async () => {
+    try {
+      const res = await fetch('/api/restore-vehicules');
+      if (!res.ok) return;
+      const data = await res.json();
+      setMissingBackupCount(typeof data.missingCount === 'number' ? data.missingCount : 0);
+    } catch (error) {
+      console.error('Erreur preview restauration:', error);
+    }
+  };
+
   const blobImageCount = vehicules.reduce((count, vehicle) => {
     const media = [...(vehicle.images || []), ...(vehicle.videos || [])];
     return count + media.filter((url) => typeof url === 'string' && url.includes('blob.vercel-storage.com')).length;
@@ -64,22 +78,39 @@ function ManageVehicules() {
     setErrorMessage('');
     setSuccessMessage('');
     try {
-      const res = await fetch('/api/migrate-blob-images', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || data.details || 'Migration impossible');
-      }
-      if (data.storeBlocked) {
-        setErrorMessage(
-          data.message ||
-            'Le store Vercel Blob est bloqué. Débloquez-le dans Vercel Storage puis relancez la migration.'
-        );
-      } else if (data.urlsMigrated > 0) {
+      let totalMigrated = 0;
+      let lastMessage = '';
+      // Plusieurs lots pour éviter le timeout Vercel (~60s)
+      for (let batch = 0; batch < 15; batch++) {
+        const res = await fetch('/api/migrate-blob-images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ limit: 40 }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || data.details || 'Migration impossible');
+        }
+        totalMigrated += data.urlsMigrated || 0;
+        lastMessage = data.message || '';
+        if (data.storeBlocked) {
+          setErrorMessage(
+            data.message ||
+              'Le store Vercel Blob est bloqué. Débloquez-le dans Vercel Storage puis relancez la migration.'
+          );
+          break;
+        }
+        if (!data.remainingBlobUrls || data.remainingBlobUrls === 0) {
+          setSuccessMessage(
+            totalMigrated > 0
+              ? `${totalMigrated} média(s) migrés vers Supabase.`
+              : lastMessage || 'Aucune image Blob à migrer.'
+          );
+          break;
+        }
         setSuccessMessage(
-          `${data.urlsMigrated} média(s) migrés vers Supabase (${data.vehiclesUpdated} véhicule(s) mis à jour).`
+          `Migration en cours… ${totalMigrated} média(s) migrés, reste ${data.remainingBlobUrls}.`
         );
-      } else {
-        setSuccessMessage(data.message || 'Aucune image Blob à migrer.');
       }
       await fetchVehicules();
     } catch (error) {
@@ -91,6 +122,38 @@ function ManageVehicules() {
         setErrorMessage('');
         setSuccessMessage('');
       }, 12000);
+    }
+  };
+
+  const handleRestoreCatalog = async () => {
+    if (
+      !window.confirm(
+        'Restaurer les véhicules manquants depuis la sauvegarde du 7 décembre 2026 ? Les 9 véhicules actuels seront conservés.'
+      )
+    ) {
+      return;
+    }
+    setRestoringCatalog(true);
+    setErrorMessage('');
+    setSuccessMessage('');
+    try {
+      const res = await fetch('/api/restore-vehicules', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || data.details || 'Restauration impossible');
+      }
+      setSuccessMessage(data.message || `${data.restored || 0} véhicule(s) restaurés.`);
+      await fetchVehicules();
+      await fetchRestorePreview();
+    } catch (error) {
+      console.error('Erreur restauration:', error);
+      setErrorMessage(error.message || 'Erreur lors de la restauration du catalogue');
+    } finally {
+      setRestoringCatalog(false);
+      setTimeout(() => {
+        setErrorMessage('');
+        setSuccessMessage('');
+      }, 15000);
     }
   };
 
@@ -437,11 +500,23 @@ function ManageVehicules() {
       <div className="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center">
         <h2 className="text-2xl text-white font-semibold">{vehicules.length} véhicule(s)</h2>
         <div className="flex flex-wrap gap-3">
+          {missingBackupCount > 0 && (
+            <button
+              type="button"
+              onClick={handleRestoreCatalog}
+              disabled={restoringCatalog || migratingImages}
+              className="px-5 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {restoringCatalog
+                ? 'Restauration...'
+                : `Restaurer ${missingBackupCount} véhicule(s) manquant(s)`}
+            </button>
+          )}
           {blobImageCount > 0 && (
             <button
               type="button"
               onClick={handleMigrateBlobImages}
-              disabled={migratingImages}
+              disabled={migratingImages || restoringCatalog}
               className="px-5 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 disabled:opacity-60"
             >
               {migratingImages
@@ -482,11 +557,18 @@ function ManageVehicules() {
         </div>
       </div>
 
+      {missingBackupCount > 0 && (
+        <div className="p-4 rounded border border-emerald-500/60 bg-emerald-950/40 text-emerald-100 text-sm leading-relaxed">
+          Catalogue incomplet : {missingBackupCount} véhicule(s) de la sauvegarde du 7 décembre 2026
+          sont absents (avant : 46, maintenant : {vehicules.length}).
+          Clique sur « Restaurer », puis sur « Migrer Blob → Supabase » pour sécuriser les photos.
+        </div>
+      )}
+
       {blobImageCount > 0 && (
         <div className="p-4 rounded border border-amber-500/60 bg-amber-950/40 text-amber-100 text-sm leading-relaxed">
-          {blobImageCount} média(s) pointent encore vers Vercel Blob, actuellement inaccessible (store bloqué).
-          Les nouveaux uploads partent vers Supabase. Après déblocage du store dans le dashboard Vercel,
-          utilisez le bouton de migration, ou réuploadez les photos véhicule par véhicule.
+          {blobImageCount} média(s) pointent encore vers Vercel Blob.
+          Migre-les vers Supabase pour éviter une nouvelle panne si Blob est rebloqué.
         </div>
       )}
 
