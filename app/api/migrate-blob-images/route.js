@@ -65,12 +65,22 @@ async function rehostBlobUrl(supabase, url) {
   return getPublicVehicleImageUrl(filename)
 }
 
-export async function POST() {
+export async function POST(request) {
   try {
     const cookieStore = await cookies()
     const sessionToken = cookieStore.get('admin_session')?.value
     if (!sessionToken) {
       return NextResponse.json({ error: 'Non authentifié' }, { status: 401 })
+    }
+
+    let urlLimit = 40
+    try {
+      const body = await request.json()
+      if (body?.limit && Number.isFinite(Number(body.limit))) {
+        urlLimit = Math.max(1, Math.min(80, Number(body.limit)))
+      }
+    } catch {
+      // body JSON optionnel
     }
 
     const supabase = getSupabaseAdmin()
@@ -86,6 +96,7 @@ export async function POST() {
       urlsMigrated: 0,
       urlsFailed: 0,
       vehiclesUpdated: 0,
+      remainingBlobUrls: 0,
       storeBlocked: false,
       failures: [],
     }
@@ -98,6 +109,7 @@ export async function POST() {
       for (let i = 0; i < images.length; i++) {
         const url = images[i]
         if (!isBlobUrl(url)) continue
+        if (summary.urlsMigrated + summary.urlsFailed >= urlLimit) break
         try {
           images[i] = await rehostBlobUrl(supabase, url)
           summary.urlsMigrated += 1
@@ -116,6 +128,7 @@ export async function POST() {
       for (let i = 0; i < videos.length; i++) {
         const url = videos[i]
         if (!isBlobUrl(url)) continue
+        if (summary.urlsMigrated + summary.urlsFailed >= urlLimit) break
         try {
           videos[i] = await rehostBlobUrl(supabase, url)
           summary.urlsMigrated += 1
@@ -152,6 +165,18 @@ export async function POST() {
       if (summary.storeBlocked && summary.urlsMigrated === 0) {
         break
       }
+
+      if (summary.urlsMigrated + summary.urlsFailed >= urlLimit) {
+        break
+      }
+    }
+
+    // Recount remaining blob URLs after this batch
+    const { data: after } = await supabase.from('vehicules').select('images, videos')
+    for (const vehicle of after || []) {
+      for (const url of [...(vehicle.images || []), ...(vehicle.videos || [])]) {
+        if (isBlobUrl(url)) summary.remainingBlobUrls += 1
+      }
     }
 
     return NextResponse.json({
@@ -159,9 +184,11 @@ export async function POST() {
       ...summary,
       message: summary.storeBlocked
         ? 'Le store Vercel Blob est bloqué (403). Débloquez-le dans le dashboard Vercel Storage, puis relancez la migration.'
-        : summary.urlsMigrated > 0
-          ? 'Migration terminée vers Supabase Storage.'
-          : 'Aucune URL Blob à migrer.',
+        : summary.remainingBlobUrls > 0
+          ? `Lot migré (${summary.urlsMigrated}). Il reste ${summary.remainingBlobUrls} média(s) Blob — relance la migration.`
+          : summary.urlsMigrated > 0
+            ? 'Migration terminée vers Supabase Storage.'
+            : 'Aucune URL Blob à migrer.',
     })
   } catch (error) {
     console.error('Erreur migration Blob → Supabase:', error)
