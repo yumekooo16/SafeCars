@@ -29,13 +29,11 @@ export async function generateMetadata({ params }) {
   const imageUrls = (vehicle.images || []).map(getVehicleImageUrl).filter(Boolean)
   const ogImage = imageUrls[0]
 
-  const isSold = vehicle.statut === 'vendu'
-
   return {
     title,
     description,
     alternates: { canonical: `/vehicules/${id}` },
-    robots: isSold ? { index: false, follow: true } : undefined,
+    robots: { index: true, follow: true },
     openGraph: {
       title: `${title} | SafeCars`,
       description,

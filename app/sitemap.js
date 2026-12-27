@@ -1,6 +1,8 @@
 import { fetchVehiculeIdsForSitemap } from '@/lib/vehicules'
 import { blogSlugs } from '@/lib/blogRegistry'
 
+export const revalidate = 3600
+
 /** @type {import('next').MetadataRoute.Sitemap} */
 export default async function sitemap() {
   const base = 'https://www.safecars.fr'
